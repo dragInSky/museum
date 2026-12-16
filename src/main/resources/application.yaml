@@ -1,6 +1,13 @@
 spring:
+  cache:
+    type: redis
+    redis:
+      time-to-live: 60s
+  data:
+    redis:
+      repositories:
+        enabled: false
   main:
-    web-application-type: none
     banner-mode: off
     log-startup-info: false
   datasource:
@@ -17,3 +24,5 @@ spring:
 logging:
   level:
     root: warn
+    org.hibernate.SQL: debug
+    org.springframework.jdbc.core.JdbcTemplate: debug
