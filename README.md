@@ -1,8 +1,32 @@
 # Музей · тема №17
 
-ДЗ 2 добавляет Redis к проекту ДЗ 1 на Java 17 и Spring Boot 3.5. PostgreSQL 17 хранит залы, экспонаты и маршруты. Redis 7.4.2 хранит кэш, временные просмотры и рейтинг.
+## Инкремент ДЗ 2 относительно ДЗ 1
 
-## Запуск
+В [ДЗ 1](https://github.com/dragInSky/museum/tree/8319fa740f5341099035315b9ef652bdd2b5ebec) приложение выводило в консоль данные музея из PostgreSQL и завершало работу. В ДЗ 2 после демонстрации остаётся доступен REST API. Схема PostgreSQL, миграция Flyway, сущности и JPA-репозитории остались без изменений. PostgreSQL хранит исходные данные, Redis — их копии и временные счётчики.
+
+Выполнены все пять обязательных пунктов без исключений. Для пункта 3 выбран счётчик просмотров. [Сравнить код двух работ](https://github.com/dragInSky/museum/compare/8319fa7...hw2-redis).
+
+### Самопроверка
+
+| Пункт задания | Что добавлено в ДЗ 2 | Класс, метод или файл |
+|---|---|---|
+| 1. Подключить Redis | В Compose добавлен Redis 7.4.2. Приложение ждёт готовности PostgreSQL и Redis. В Spring Boot включено кэширование. | `compose.yaml`, `application.yaml`, `MuseumApplication` |
+| 2. Кэшировать DTO на 60 секунд | `@Cacheable` сохраняет справочник залов в `halls::all`. При переименовании зала `@CacheEvict` удаляет запись. | `HallDirectory.list`, `HallDirectory.rename`, `HallDirectory.HallDto` |
+| 3. Реализовать счётчик или лимит | При открытии карточки `StringRedisTemplate` выполняет `INCR` для `museum:views:<id>`. Через сутки без просмотров ключ исчезает. | `MuseumController.view` |
+| 4. Обновлять и восстанавливать рейтинг | При добавлении остановки `ZADD` обновляет число маршрутов экспоната в `museum:routes`. При старте и потере ключа рейтинг пересчитывается по данным PostgreSQL. | `ExhibitRanking.addStop`, `ExhibitRanking.rebuild` |
+| 4. Выводить топ и место через REST | `ZREVRANGE WITHSCORES` возвращает топ по числу маршрутов, `ZREVRANK` определяет место. Названия загружаются из PostgreSQL. | `ExhibitRanking.top`, `ExhibitRanking.rank` |
+| 5. Показать работу приложения | Добавлены REST-методы и примеры проверки через `curl`, SQL-логи и `redis-cli`. | `MuseumController`, разделы ниже |
+
+## Запуск ДЗ 2
+
+Для отдельной копии проекта с чистой базой выполните
+
+```bash
+git clone --branch hw2-redis https://github.com/dragInSky/museum.git museum-hw2
+cd museum-hw2
+```
+
+Имя каталога определяет имя проекта Compose и его тома. Если ДЗ 1 уже запущено, освободите порты 15432 и 8080 или задайте `DB_PORT` и `APP_PORT` в окружении.
 
 Из корня проекта с установленным Docker Compose выполните
 
@@ -16,12 +40,12 @@ docker compose logs -f app
 Примеры рассчитаны на первый запуск с пустой базой. Если остались данные ДЗ 1, проверьте идентификаторы. Все команды ниже выполняются в одном терминале.
 
 ```bash
-api=http://localhost:8080/api
+api=http://localhost:${APP_PORT:-8080}/api
 docker compose exec redis redis-cli PING
 docker compose exec db psql -U museum -c 'select id,name from exhibit order by id; select * from tour;'
 ```
 
-## 1. Справочник залов
+## Пункт 2. Справочник залов
 
 Выполните два GET подряд в пределах минуты. PUT меняет название зала в PostgreSQL и удаляет ключ кэша. В Redis попадает список DTO с полями id и name.
 
@@ -52,7 +76,7 @@ GET  /halls    select h1_0.id,h1_0.name from hall h1_0 order by h1_0.id
 curl -i -X PUT -G --data-urlencode 'name=Археология' "$api/halls/1"
 ```
 
-## 2. Просмотры экспоната
+## Пункт 3. Просмотры экспоната
 
 Каждое открытие карточки увеличивает счётчик через INCR и продлевает срок хранения на сутки.
 
@@ -72,7 +96,7 @@ docker compose exec redis redis-cli TTL museum:views:3
 
 GET вернул 2, TTL сразу после запроса — 86400 секунд. При повторной проверке счётчик продолжит расти.
 
-## 3. Рейтинг экспонатов по числу маршрутов
+## Пункт 4. Рейтинг экспонатов по числу маршрутов
 
 В Sorted Set хранится идентификатор экспоната с баллом за каждый маршрут. Пара «маршрут, экспонат» уникальна. Названия для топа читаются одним запросом из PostgreSQL. При равных баллах Redis сортирует строковые идентификаторы в обратном лексикографическом порядке. Места начинаются с 1, допустимый размер топа от 1 до 100.
 
@@ -105,17 +129,6 @@ docker compose exec redis redis-cli ZREVRANGE museum:routes 0 2 WITHSCORES
 ```json
 [{"id":5,"name":"Монета","routes":2},{"id":3,"name":"Амфора","routes":2},{"id":7,"name":"Пейзаж","routes":1}]
 ```
-
-## Самопроверка ДЗ 2
-
-| Пункт задания | Класс или метод |
-|---|---|
-| 1. Подключение | `compose.yaml`, `application.yaml`, `MuseumApplication` |
-| 2. Кэш на 60 секунд | `HallDirectory.list`, `HallDirectory.rename`, `HallDto` |
-| 3. Счётчик | `MuseumController.view` |
-| 4. Обновление и восстановление рейтинга | `ExhibitRanking.addStop`, `ExhibitRanking.rebuild` |
-| 4. Топ и место | `ExhibitRanking.top`, `ExhibitRanking.rank` |
-| 5. Демонстрация | `DemoRunner.run`, `MuseumController`, команды выше |
 
 ## ДЗ 1. Проверка на исходных данных
 
